@@ -7,6 +7,7 @@ assert(numel(unique(vars(:,1)))==n,'hubocp:Block','A block must not alias a vari
 b.vars=vars; b.mesh=mesh; b.cl=repmat(lower(:),K,1);b.cu=repmat(upper(:),K,1);
 b.rows=m;b.native=[];b.codegen=0;b.sx=0;b.eval={};b.ji=[];b.jj=[];b.hi=[];b.hj=[];
 b.numeric=local;b.manual=[];
+b.profile=zeros(1,5);
 if nargin<9,cache=[];end
 if ~isempty(cache)
     assert(cache.n==n&&cache.m==m,'hubocp:Cache','Element shape changed.');
@@ -32,6 +33,7 @@ y=local(v,ab);
 if ~isa(y,'casadi.SX'), y=casadi.SX(y); end
 assert(isequal(size(y),[m+1 1]),'hubocp:Block','Expected %d outputs, got %d.',m+1,numel(y));
 y=densify(y);
+mark=toc(ticGraph);b.profile(1)=mark;
 % A stage cost can depend on every state. Including that dense row in
 % forward coloring makes all otherwise independent columns conflict. Take
 % its scalar reverse sweep separately on large elements.
@@ -41,12 +43,16 @@ else
     derivatives=jacobian(y,v);
 end
 [J,b.ji,b.jj]=entries(derivatives,false);
-cfg=struct('cse',true);
+stamp=toc(ticGraph);b.profile(2)=stamp-mark;mark=stamp;
+cfg=struct('cse',opt.cse);
 fns={casadi.Function('values',{v,ab},{y},cfg),casadi.Function('derivatives',{v,ab},{J},cfg)};
+stamp=toc(ticGraph);b.profile(3)=stamp-mark;mark=stamp;
 if opt.hessian=="exact"
     lam=casadi.SX.sym('multipliers',m+1);
     [H,b.hi,b.hj]=entries(hessian(lam.'*y,v),true);
+    stamp=toc(ticGraph);b.profile(4)=stamp-mark;mark=stamp;
     fns{3}=casadi.Function('curvature',{v,ab,lam},{H},cfg);
+    b.profile(5)=toc(ticGraph)-mark;
 end
 b.sx=toc(ticGraph);
 if opt.native

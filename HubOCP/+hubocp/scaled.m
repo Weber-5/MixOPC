@@ -34,8 +34,11 @@ if opt.rankCheck || opt.scale~="none"
         end
     end
 end
-sx=spdiags(dx,0,nv,nv);sc=spdiags(dc,0,nc,nc);
-js=raw.js(active,:); hs=raw.hs; plain=opt.scale=="none"&&sf==1;allRows=all(active);
+plain=opt.scale=="none"&&sf==1;allRows=all(active);
+sx=[];sc=[];
+if ~plain,sx=spdiags(dx,0,nv,nv);sc=spdiags(dc,0,nc,nc);end
+js=raw.js;hs=raw.hs;
+if ~allRows,js=js(active,:);end
 nvCalls=zeros(1,3); lastV=[]; lastJ=[];f=[];c=[];g=[];jac=[];
 nlp.scale=struct('dx',dx,'dc',dc,'shift',shift,'sf',sf);
 nlp.lb=(L.lb-shift)./dx;nlp.ub=(L.ub-shift)./dx;nlp.z0=(L.z0-shift)./dx;

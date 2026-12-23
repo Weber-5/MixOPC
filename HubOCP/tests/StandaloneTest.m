@@ -48,6 +48,11 @@ classdef StandaloneTest < matlab.unittest.TestCase
             tc.verifyLessThan(check.timeError,1e-7);
             tc.verifyLessThan(check.stateError,2e-6);
             tc.verifyLessThan(norm(dual(n.lb<n.ub),inf),2e-6);
+            kkt=hubocp.optimality(n,s);
+            tc.verifyTrue(kkt.finite);
+            tc.verifyLessThan(kkt.maximum,2e-6);
+            bad=s;bad.multipliers.zu(1)=-1;
+            tc.verifyGreaterThan(hubocp.optimality(n,bad).dualFeasibility,.5);
             tc.verifyEqual(n.rank.structural,n.rank.rows);
         end
 
@@ -101,6 +106,27 @@ classdef StandaloneTest < matlab.unittest.TestCase
         function rejectUnknownOptions(tc)
             tc.verifyError(@()hubocp.options(struct('bogus',0)),'hubocp:UnknownOption');
             tc.verifyError(@()hubocp.options(struct('derivative','fd')),'hubocp:Derivative');
+            tc.verifyError(@()hubocp.options(struct('assembly','invalid')),'hubocp:Assembly');
+            tc.verifyError(@()hubocp.options(struct('ipopt',struct('linear_solver','invalid'))),'hubocp:LinearSolver');
+        end
+
+        function checkedAcceptance(tc)
+            [p,g]=hubocp.chain(75);
+            opt=hubocp.interiorOptions();opt.intervals=30;
+            n=hubocp.transcribe(p,g,opt);
+            retry=struct('mu_strategy','adaptive','bound_mult_init_val',1,'constr_mult_init_max',1000);
+            [s,r]=hubocp.solveChecked(n,retry);
+            tc.verifyTrue(r.success);
+            tc.verifyTrue(r.kkt.finite);
+            tc.verifyLessThan(r.kkt.maximum,1e-6);
+            tc.verifyTrue(all(isfinite(s.z)));
+            tc.verifyError(@()hubocp.solveChecked(n,struct('tol',1)),'hubocp:Retry');
+            opt.intervals=3;
+            n=hubocp.transcribe(p,g,opt);
+            [~,bad]=hubocp.solveChecked(n,retry);
+            tc.verifyFalse(bad.success);
+            tc.verifyTrue(bad.solverSuccess);
+            tc.verifyEqual(numel(bad.history),1);
         end
 
         function pulseMeetsIndependentBounds(tc)

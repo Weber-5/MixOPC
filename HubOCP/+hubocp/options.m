@@ -4,7 +4,7 @@ function opt = options(overrides)
 opt = struct('intervals',40,'mesh',[],'scheme',"hermite",'hessian',"exact", ...
     'scale',"none",'objectiveScale',1,'native',false,'threads',1,'warm',[], ...
     'minDuration',0,'ipopt',struct(),'rankCheck',false,'inputHull',false, ...
-    'stateHull',false,'pathSamples',[], ...
+    'stateHull',false,'pathSamples',[],'cse',true,'assembly',"matlab", ...
     'ruizIterations',4,'derivative',"ad",'provider',[],'recover',false,'checkModel',true);
 if nargin==0, overrides=struct(); end
 fields=fieldnames(overrides);
@@ -15,6 +15,10 @@ for k=1:numel(fields)
 end
 opt.hessian=string(opt.hessian); opt.scale=string(opt.scale);
 opt.derivative=string(opt.derivative);
+opt.assembly=string(opt.assembly);
+assert(isscalar(opt.assembly)&&ismember(opt.assembly,["matlab","csc"]), ...
+    'hubocp:Assembly','Expected matlab or csc.');
+assert(isscalar(opt.cse)&&islogical(opt.cse),'hubocp:Options','cse must be a logical scalar.');
 assert(isscalar(opt.hessian)&&ismember(opt.hessian,["exact","limited-memory"]),'hubocp:Hessian','Invalid Hessian mode.');
 assert(isscalar(opt.scale)&&ismember(opt.scale,["none","bounds","ruiz"]),'hubocp:Scale','Unknown scaling mode.');
 assert(isscalar(opt.derivative)&&ismember(opt.derivative,["ad","fd","analytic"]),'hubocp:Derivative','Unsupported derivative provider.');

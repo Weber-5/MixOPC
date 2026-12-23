@@ -43,7 +43,9 @@ if ~isempty(L.mp)
         L.links=offset+(1:numel(lo));
     end
 end
-raw=hubocp.assemble(blocks,L.nv,L.z0,opt.checkModel);
+setupTime=tic;
+raw=hubocp.assemble(blocks,L.nv,L.z0,opt.checkModel,opt.assembly);
+raw.times.assembly=toc(setupTime);
 active=full(any(raw.js(:,L.lb~=L.ub),2));
 assert(all(raw.cl<=raw.cu),'hubocp:Bounds','Invalid constraint bounds.');
 if any(~active)
