@@ -80,7 +80,7 @@ data = load(fullfile(runDir,'solution.mat'),'status');
 gradient = chain_design_gradient(data.status.nx,data.status.parameters);
 ```
 
-[96k measurements](HubOCP/benchmarks/results-96k.csv) · [VTune CPU samples](HubOCP/benchmarks/vtune-96k.csv) · [96k acceptance criteria](https://github.com/Weber-5/MixOPC/issues/40) · [Archived 32k measurements](HubOCP/benchmarks/results-32k.csv)
+[96k measurements](HubOCP/benchmarks/results-96k.csv) · [Initial VTune samples](HubOCP/benchmarks/vtune-96k.csv) · [Final VTune samples](HubOCP/benchmarks/vtune-96k-final.csv) · [96k acceptance criteria](https://github.com/Weber-5/MixOPC/issues/40) · [Archived 32k measurements](HubOCP/benchmarks/results-32k.csv)
 
 One measured pair on a 24-core Windows host with RAM of 128 GiB is shown below. Both solves used identical backend settings, the original initial guess and three Ipopt iterations.
 
@@ -90,6 +90,10 @@ One measured pair on a 24-core Windows host with RAM of 128 GiB is shown below. 
 | Adaptive (`adaptive_final96`) | 19 | 4,022,402 | 84.27 s | 4.11 s | 3.95 s | 18.05 GiB |
 
 The maximum absolute parameter difference was 1.04e-6 and the objective difference was 7.30e-9. Adaptive mesh selection took 1.49 s and is included in the measured time. The six-interval pilot did not run an NLP. The earlier `fixed96` row in the data file is the initial reference before separating shared parameter columns and adjusting the initial bound multipliers.
+
+Two additional adaptive starts, `-InitialDesign @(0.75,0.20)` and `-InitialDesign @(0.10,0.90)`, also converged in three iterations on 19 intervals. The largest difference among the three final design vectors was 1.98e-8 in the infinity norm. These runs test sensitivity to the initial parameters. They are excluded from the fixed-versus-adaptive timing pair.
+
+The two VTune user-mode profiles cover the same fixed grid. Separating the time and parameter columns from node variables reduced sampled CPU time in CasADi's `uni_coloring` from 10.21 s to 0.025 s. The complete derivative matrix and weighted Hessian retain the original column order. The final profile also includes the initial multiplier adjustment, which reduced the iteration count. Its largest sampled function was `ma57od_` at 30.00 CPU seconds. Profile groups overlap, so do not sum module, function and thread rows.
 
 `time_s` covers model construction through the final trajectory audit, including mesh prediction, refinement and retries. Startup, the solver probe, saving, the extra KKT evaluation and offline replay are excluded. `last_*` columns describe the last Ipopt pass. Timers can overlap. Blank cells indicate an unobserved or inapplicable value. `vtune=1` marks instrumented runs. Each row is one experiment. A successful Ipopt exit can still fail the [independent reference checks](HubOCP/benchmarks/verify_hub_chain.m). The design gradient is an additional diagnostic for this smooth model with inactive box bounds.
 
