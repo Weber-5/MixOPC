@@ -17,6 +17,11 @@ s.complementarity=number(log,'Complementarity\.*:\s*\S+\s+(\S+)');
 s.kkt=number(log,'Overall NLP error\.*:\s*\S+\s+(\S+)');
 s.restoration=numel(regexp(log,'(?m)^\s*\d+r\s+[-+.0-9Ee]','match'));
 s.factor=wall(log,'LinearSystemFactorization');
+s.augmentedSolve=wall(log,'StdAugSystemSolverMultiSolve');
+if s.solver=="mumps" && s.factor==0 && s.augmentedSolve>0
+    % Some Ipopt builds do not isolate MUMPS numeric factorization.
+    s.factor=NaN;
+end
 s.scaling=wall(log,'LinearSystemScaling');
 s.initialization=wall(log,'InitializeIterates');
 s.barrier=wall(log,'UpdateBarrierParameter');

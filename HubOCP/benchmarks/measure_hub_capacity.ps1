@@ -8,6 +8,8 @@ param(
     [int]$ReserveGiB=12,
     [switch]$Adaptive,
     [switch]$VerifyKKT,
+    [switch]$Replay,
+    [string]$Reference='',
     [switch]$Interior,
     [switch]$CasadiOpenBlas,
     [string]$Output='capacity',
@@ -26,6 +28,10 @@ $folder=Join-Path ([IO.Path]::GetFullPath($OutputRoot,$PWD.Path)) $Output
 $exe=(Get-Command 'matlab.exe' -CommandType Application | Select-Object -First 1).Source
 $matlab64=Join-Path (Split-Path -Parent $exe) 'win64/MATLAB.exe'
 $profile=($VTuneExe.Length -gt 0)
+if($Reference){
+    $Reference=(Resolve-Path -LiteralPath $Reference -ErrorAction Stop).Path
+    if(!(Test-Path -LiteralPath (Join-Path $Reference 'solution.mat') -PathType Leaf)){throw 'Missing reference solution.mat'}
+}
 if($profile -and (!(Test-Path -LiteralPath $VTuneExe -PathType Leaf) -or !(Test-Path -LiteralPath $matlab64 -PathType Leaf))){throw 'VTune and the 64-bit MATLAB executable are required.'}
 $childEnvironment=@{OMP_NUM_THREADS="$OmpThreads";OMP_DYNAMIC='FALSE';OPENBLAS_NUM_THREADS="$BlasThreads";MKL_NUM_THREADS="$BlasThreads"}
 if($CasadiOpenBlas){
@@ -118,7 +124,8 @@ foreach($n in $States){
     $inputPath=$target.Replace("'","''")
     $useAdaptive=if($Adaptive){'true'}else{'false'}
     $request=Join-Path $target 'request.json'
-    @{options=$Options;control=$Control;verifyKKT=[bool]$VerifyKKT;interior=[bool]$Interior} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $request -Encoding utf8
+    @{options=$Options;control=$Control;verifyKKT=[bool]$VerifyKKT;interior=[bool]$Interior;
+      replay=([bool]$Replay -or [bool]$Reference);reference=$Reference} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $request -Encoding utf8
     $startup="restoredefaultpath;addpath(pwd,fullfile(pwd,'benchmarks'));"
     if($CasadiOpenBlas){$startup+="setenv('HUB_LINALG_DIR',hubocp.prepareOpenBlas());"}
     $cmd=$startup+"out='$inputPath';job=jsondecode(fileread(fullfile(out,'request.json')));capacity_hub_case(out,$n,$Intervals,$useAdaptive,job);"
@@ -205,9 +212,15 @@ foreach($n in $States){
         $summary.outcome=Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json
         $summary.solutionMiB=(Get-Item -LiteralPath (Join-Path $target 'solution.mat')).Length/1MB
     }
+    $summary.passed=(!$guard -and $launcher.ExitCode -eq 0 -and [bool]$summary.outcome.passed)
+    if($Replay -or $Reference){
+        $replayFile=Join-Path $target 'replay.json'
+        if(Test-Path -LiteralPath $replayFile){$summary.replay=Get-Content -LiteralPath $replayFile -Raw | ConvertFrom-Json}
+        $summary.passed=($summary.passed -and [bool]$summary.replay.passed)
+    }
     $summary|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $target 'usage.json') -Encoding utf8
-    Write-Output "Completed nx=$n passed=$($summary.outcome.passed) time=$($summary.outcome.total_s) peakGiB=$($summary.PeakProcessGiB) guard=$guard"
-    if($guard -or $launcher.ExitCode -ne 0 -or -not $summary.outcome.passed){throw "Case did not pass. See $target"}
+    Write-Output "Completed nx=$n passed=$($summary.passed) timeWithAudit=$($summary.outcome.elapsedWithAudit_s) peakGiB=$($summary.PeakProcessGiB) guard=$guard"
+    if(-not $summary.passed){throw "Case did not pass. See $target"}
     if($profile){
         foreach($level in @('module','function','thread')){
             $csv=Join-Path $target "hotspots-$level.csv"

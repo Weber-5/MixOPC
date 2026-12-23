@@ -194,6 +194,36 @@ classdef StandaloneTest < matlab.unittest.TestCase
             end
         end
 
+        function independentReplayRejectsBadNode(tc)
+            original=path;tc.addTeardown(@()path(original));
+            addpath(fullfile(fileparts(fileparts(mfilename('fullpath'))),'benchmarks'));
+            folder=tc.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            [p,g]=hubocp.chain(37);[s,r,q]=solve_hub_ocp(p,g,struct('intervals',30));
+            a=hubocp.audit(q.layout,s,19);
+            status=struct('nx',37,'ny',4,'K',30,'objective',r.cost,'passed',r.success, ...
+                'status',r.status,'dual',r.ipopt.dual,'complementarity',r.ipopt.complementarity, ...
+                'localError',a.localError,'offGrid',a.offGrid);
+            z=s.z;mesh=q.layout.parts{1}.mesh; %#ok<NASGU>
+            file=fullfile(folder.Folder,'solution.mat');
+            save(file,'status','z','mesh');
+            good=verify_hub_chain(folder.Folder);
+            tc.verifyTrue(good.passed,evalc('disp(good)'));
+            z(46)=z(46)+.1;
+            save(file,'status','z','mesh');
+            bad=verify_hub_chain(folder.Folder);
+            tc.verifyFalse(bad.passed);
+            tc.verifyGreaterThan(bad.nodeGap,.09);
+        end
+
+        function unsupportedTimer(tc)
+            log=sprintf(['This is Ipopt version 3.14.20, running with linear solver MUMPS 5.9.1.\n' ...
+                'StdAugSystemSolverMultiSolve...: 2.345 (sys: 0.0 wall: 2.345)\n' ...
+                'LinearSystemFactorization...: 0.000 (sys: 0.0 wall: 0.000)\n']);
+            stats=hubocp.statistics(log);
+            tc.verifyTrue(isnan(stats.factor));
+            tc.verifyEqual(stats.augmentedSolve,2.345,'AbsTol',1e-12);
+        end
+
         function pulseMeetsIndependentBounds(tc)
             [p,g]=hubocp.pulseExample(10,.7317,.026);
             o=struct('intervals',14,'ipopt',struct('tol',1e-9,'ma57_pivtol',1e-6));

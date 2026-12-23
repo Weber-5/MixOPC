@@ -57,7 +57,7 @@ On Windows with PowerShell 7.4 or newer, the launcher uses a fresh process and r
 
 Use a fresh output name for each run. `-Adaptive -Intervals 6` starts residual-driven refinement. `-Options @{ipopt=@{linear_solver='ma97'}} -OmpThreads 4` requests an HSL parallel configuration. `-VTuneExe` accepts the full path to the VTune CLI for user-mode Hotspots sampling. Report unprofiled wall times separately from sampled CPU time. The default output directory is ignored by Git.
 
-- `-VerifyKKT` adds a separately timed physical-coordinate check after the normal audit. Pass `-MaxSeconds` for a monitored run limit and `-ReserveGiB` for the host memory reserve.
+- `-VerifyKKT` adds a separately timed physical-coordinate check after the normal audit. `-Replay` adds an offline trajectory check. `-Reference` takes the directory of a previous solution, implies replay, and rejects a mismatched result. The reference is loaded only after the new solution is saved. Pass `-MaxSeconds` for a monitored run limit and `-ReserveGiB` for the host memory reserve.
 - `HUB_IPOPT_VERSION` pins the expected version and rejects mismatches. `HUB_RUNTIME_BIN` can point to a Windows runtime directory. `HUB_LINALG_DIR` is optional and accepts a trusted, compatible LP64 pair named `libblas.dll` and `liblapack.dll` in an absolute directory. Use a fresh MATLAB process. Verify ABI compatibility before selecting a pair. No global library or path changes are required.
 - Inside `HubOCP`, use `addpath('benchmarks')` and `check = verify_hub_chain(runFolder,referenceFolder)` to replay each solution. The two directories must contain `solution.mat`. The optional reference is used only for post-solve checks. See [the measurement protocol](https://github.com/Weber-5/MixOPC/issues/32) and [baseline hotspot data](HubOCP/benchmarks/vtune-baseline.csv).
 
@@ -66,7 +66,7 @@ Use a fresh output name for each run. `-Adaptive -Intervals 6` starts residual-d
 The following command uses a 30-interval cold start, MX expressions, the compiled scatter kernel, AMD ordering and one thread per evaluation layer. It assumes the tested 64-bit Windows MSYS2 Ipopt 3.14.20 build with HSL, the pinned CasADi 3.7.2 OpenBLAS build and a configured MATLAB C compiler.
 
 ```powershell
-./HubOCP/benchmarks/measure_hub_capacity.ps1 -States 32000 -Intervals 30 -Output mx32k -Interior -CasadiOpenBlas -VerifyKKT
+./HubOCP/benchmarks/measure_hub_capacity.ps1 -States 32000 -Intervals 30 -Output mx32k -Interior -CasadiOpenBlas -VerifyKKT -Reference ./HubOCP/benchmarks/results/fixed32k/n32000_k30
 ```
 
 `-Interior` selects `hubocp.interiorOptions('ma57','csc','mx')` with a 20-iteration test budget. Explicit `-Options` settings take precedence, subject to the benchmark accuracy requirements. The optional `-CasadiOpenBlas` flag verifies a known SHA-256 digest and stages a private LP64 library pair in MATLAB's preferences directory for the child process. Omit it for the installed BLAS. Independent thread controls are `-BlasThreads`, `-OmpThreads` and `-Options @{threads=4}`.
@@ -85,6 +85,8 @@ gradient = chain_design_gradient(32000,data.status.parameters);
 ```
 
 The [32k measurements](HubOCP/benchmarks/results-32k.csv) use `time_s` for model construction through the final trajectory audit. This includes refinement, if used. MATLAB startup, backend probes, saving the solution, the extra KKT check and offline replay are excluded. `extra_kkt_s` records the extra check. `last_*` columns cover the final Ipopt pass. Stage timers can overlap. Blank cells indicate an unmeasured or inapplicable value. Rows marked `vtune=1` are instrumented. A successful Ipopt exit can still fail when the design or trajectory differs from the reference. See [the verifier](HubOCP/benchmarks/verify_hub_chain.m) for the thresholds.
+
+The run IDs identify individual experiments, not population statistics. `ivp_grad_inf` is an extra diagnostic for selected runs. It measures the infinity norm of the two design derivatives of the continuous objective using forward sensitivities and a 300-step RK4 integration. It is meaningful for this smooth benchmark with inactive box bounds. See [the linear-solver experiments](https://github.com/Weber-5/MixOPC/issues/36).
 
 ## Acknowledgments
 

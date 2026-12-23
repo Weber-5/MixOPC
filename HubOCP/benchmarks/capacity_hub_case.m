@@ -10,11 +10,15 @@ arguments
     job (1,1) struct=struct()
 end
 % Exclude the MATLAB startup and backend smoke probe from the timed region.
-assert(all(ismember(fieldnames(job),{'options','control','verifyKKT','interior'})),'hubocp:Job','Unknown job field.');
+assert(all(ismember(fieldnames(job),{'options','control','verifyKKT','interior','replay','reference'})), ...
+    'hubocp:Job','Unknown job field.');
 if ~isfield(job,'options'),job.options=struct();end
 if ~isfield(job,'control'),job.control=struct();end
 if ~isfield(job,'verifyKKT'),job.verifyKKT=false;end
 if ~isfield(job,'interior'),job.interior=false;end
+if ~isfield(job,'reference'),job.reference="";end
+if ~isfield(job,'replay'),job.replay=false;end
+job.replay=job.replay || strlength(string(job.reference))>0;
 opt=job.options;
 assert(isempty(intersect(fieldnames(opt),{'intervals','mesh','warm','scheme'})), ...
     'hubocp:Job','This cold-start benchmark owns its initial mesh, scheme and start.');
@@ -52,7 +56,7 @@ for nm=fieldnames(job.control).'
         'coarsen','safety','maxSplit'}),'hubocp:Job','Unexpected adaptive control %s.',key);
     control.(key)=job.control.(key);
 end
-config=struct('nx',n,'options',opt,'adaptive',adaptive,'verifyKKT',job.verifyKKT);
+config=struct('nx',n,'options',opt,'adaptive',adaptive,'verifyKKT',job.verifyKKT,'replay',job.replay);
 if adaptive,config.control=control;end
 writelines(string(jsonencode(config,'PrettyPrint',true)),fullfile(out,'config.json'));
 proc=System.Diagnostics.Process.GetCurrentProcess();
@@ -137,6 +141,16 @@ try
     mark("save");
     z=s.z;mesh=q.layout.parts{1}.mesh;
     save(fullfile(out,'solution.mat'),'z','mesh','status','-v7');
+    if job.replay
+        % Do not load the reference until the final solution is on disk.
+        mark("replay");tr=tic;
+        replay=verify_hub_chain(out,string(job.reference));
+        status.replay_s=toc(tr);
+        status.replayPassed=replay.passed;
+        status.solverAuditPassed=status.passed;
+        status.passed=status.passed && replay.passed;
+        writelines(string(jsonencode(replay,'PrettyPrint',true)),fullfile(out,'replay.json'));
+    end
     writelines(string(jsonencode(status,'PrettyPrint',true)),fullfile(out,'result.json'));
     fprintf('nx=%d ny=%d K=%d status=%d passed=%d total=%.3fs\n',n,status.ny,K,r.status,status.passed,status.total_s);
     mark("done");
