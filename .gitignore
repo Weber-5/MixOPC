@@ -1,0 +1,24 @@
+# MATLAB working state and local native builds
+*.asv
+*.mex*
+*.mat
+*.slxc
+*.dll
+*.lib
+*.obj
+*.exe
+*.pdb
+*.dmp
+*.log
+*.vtune
+**/slprj/
+**/codegen/
+**/sparse-kernels/
+**/benchmarks/results/
+**/verification/
+**/vtune/
+**/crash*
+.env
+.env.*
+**/.vscode/
+**/.idea/
