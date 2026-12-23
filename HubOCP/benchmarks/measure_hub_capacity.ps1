@@ -7,6 +7,7 @@ param(
     [int]$SampleMs=500,
     [int]$ReserveGiB=12,
     [switch]$Adaptive,
+    [switch]$VerifyKKT,
     [string]$Output='capacity',
     [string]$OutputRoot=(Join-Path $PSScriptRoot 'results'),
     [hashtable]$Options=@{},
@@ -110,7 +111,7 @@ foreach($n in $States){
     $inputPath=$target.Replace("'","''")
     $useAdaptive=if($Adaptive){'true'}else{'false'}
     $request=Join-Path $target 'request.json'
-    @{options=$Options;control=$Control} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $request -Encoding utf8
+    @{options=$Options;control=$Control;verifyKKT=[bool]$VerifyKKT} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $request -Encoding utf8
     $cmd="restoredefaultpath;addpath(pwd,fullfile(pwd,'benchmarks'));out='$inputPath';job=jsondecode(fileread(fullfile(out,'request.json')));capacity_hub_case(out,$n,$Intervals,$useAdaptive,job);"
     $params=@('-wait','-sd',('"'+$root+'"'),'-batch',('"'+$cmd+'"'))
     $program=$exe

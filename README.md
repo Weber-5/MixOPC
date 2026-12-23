@@ -20,6 +20,26 @@ disp([sol.cost.J, check.nodes, check.offGrid, check.localError])
 
 The default solver is MA57. To use MUMPS, set `options.ipopt.linear_solver = 'mumps'` before solving. The selected backend must pass a probe. Changing the Ipopt binary requires a new MATLAB process. To run the default MA57 regression suite, use `assertSuccess(runtests('tests'))` inside `HubOCP`.
 
+## Checked solves
+
+`hubocp.interiorOptions` is an opt-in cold start for smooth problems whose solutions are predominantly interior. Its small initial barrier and AMD ordering were chosen for a synthetic sparse chain. Check the intended problem before applying this choice to active current limits, protection events or ill-conditioned systems.
+
+```matlab
+[problem, guess] = hubocp.chain(100);
+opt = hubocp.interiorOptions('ma57','matlab');
+opt.intervals = 30;
+nlp = hubocp.transcribe(problem,guess,opt);
+backup = struct('mu_strategy','adaptive','constr_mult_init_max',1000, ...
+    'bound_mult_init_val',1,'ma57_pivot_order',5,'ma57_pre_alloc',1.05);
+[sol, report] = hubocp.solveChecked(nlp,backup);
+assert(report.success)
+disp(report.kkt)
+```
+
+The optional backup permits one cold retry with the same linear solver and budgeted iteration count. Cancellation, invalid input and off-grid error requiring refinement are not retried. `report.history` contains each attempt. A KKT check re-evaluates the original unscaled NLP derivatives. It does not substitute for continuous-time validation.
+
+For large problems, set `opt.assembly = "csc"` to build the optional fixed-pattern scatter kernel with the configured MATLAB C MEX compiler. Run `assertSuccess(runtests('tests','IncludeSubfolders',true))` to include the native tests. Use `opt.cse = false` to skip CasADi common subexpression elimination and `opt.threads` to control mapped evaluation. The standard configuration uses MATLAB assembly, common subexpression elimination and one evaluation thread.
+
 ## Numerical scope
 
 - The input follows a subset of the ICLOCS problem and guess conventions. The synthetic examples run independently of ICLOCS, ADiGator and industry models. See [chain.m](HubOCP/+hubocp/chain.m) and [hybridExample.m](HubOCP/+hubocp/hybridExample.m).
@@ -36,6 +56,10 @@ On Windows with PowerShell 7.4 or newer, the launcher uses a fresh process and r
 ```
 
 Use a fresh output name for each run. `-Adaptive -Intervals 6` starts residual-driven refinement. `-Options @{ipopt=@{linear_solver='ma97'}} -OmpThreads 4` requests an HSL parallel configuration. `-VTuneExe` accepts the full path to the VTune CLI for user-mode Hotspots sampling. Report unprofiled wall times separately from sampled CPU time. The default output directory is ignored by Git.
+
+- `-VerifyKKT` adds a separately timed physical-coordinate check after the normal audit. Pass `-MaxSeconds` for a monitored run limit and `-ReserveGiB` for the host memory reserve.
+- `HUB_IPOPT_VERSION` pins the expected version and rejects mismatches. `HUB_RUNTIME_BIN` can point to a Windows runtime directory. `HUB_LINALG_DIR` is optional and accepts a trusted, compatible LP64 pair named `libblas.dll` and `liblapack.dll` in an absolute directory. Use a fresh MATLAB process. Verify ABI compatibility before selecting a pair. No global library or path changes are required.
+- Inside `HubOCP`, use `addpath('benchmarks')` and `check = verify_hub_chain(runFolder,referenceFolder)` to replay each solution. The two directories must contain `solution.mat`. The optional reference is used only for post-solve checks. See [the measurement protocol](https://github.com/Weber-5/MixOPC/issues/32) and [baseline hotspot data](HubOCP/benchmarks/vtune-baseline.csv).
 
 ## Acknowledgments
 

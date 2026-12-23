@@ -5,9 +5,11 @@ if nargin==0,solver='ma57';end
 solver=hubocp.linearSolver(solver);
 persistent cached
 requested=getenv('HUB_IPOPT_VERSION');
+provider=getenv('HUB_LINALG_DIR');
 if ~isempty(cached)&&strcmp(cached.linearSolver,solver)&&strcmpi(which('ipopt'),cached.ipopt)&& ...
         strcmpi(which('casadiMEX'),cached.casadiMex)&&strcmpi(which('ipopt_win_mingw'),cached.ipoptMex)
-    assert(isempty(requested)||strcmp(requested,cached.ipoptVersion),'hubocp:Runtime','Change IPOPT builds only in fresh MATLAB sessions.');
+    assert((isempty(requested)||strcmp(requested,cached.ipoptVersion))&&strcmp(provider,cached.provider), ...
+        'hubocp:Runtime','Change Ipopt or BLAS builds only in fresh MATLAB sessions.');
     env=cached;return
 end
 ip=getenv('IPOPT_MATLAB');
@@ -43,6 +45,18 @@ catch err
     error('hubocp:Runtime','Cannot load CasADi. Start a clean MATLAB process and initialize the backend first. %s',err.message);
 end
 env.casadiMex=which('casadiMEX');
+env.provider=provider;
+if ~isempty(provider)
+    % For an explicitly provisioned, ABI-compatible Windows LP64 pair only.
+    % Never overwrite a system library or adjust the machine search path.
+    assert(ispc&&usejava('jvm')&&java.io.File(provider).isAbsolute(), ...
+        'hubocp:Provider','HUB_LINALG_DIR requires an absolute Windows path and the JVM.');
+    blas=char(java.io.File(fullfile(provider,'libblas.dll')).getCanonicalPath());
+    lapack=char(java.io.File(fullfile(provider,'liblapack.dll')).getCanonicalPath());
+    assert(isfile(blas)&&isfile(lapack),'hubocp:Provider','Incomplete BLAS/LAPACK pair.');
+    java.lang.System.load(blas);
+    java.lang.System.load(lapack);
+end
 env.hsl='';
 [status,log]=probe(env.hsl,solver);
 if status==-12 && contains(log,'DYNAMIC_LIBRARY_FAILURE') && startsWith(solver,'ma')
@@ -60,7 +74,7 @@ assert(status==0 && ~isempty(token) && strcmpi(token{2},solver), ...
 env.ipoptVersion=token{1};env.linearSolver=solver;
 assert(isempty(requested)||strcmp(requested,env.ipoptVersion),'hubocp:Runtime', ...
     'Requested IPOPT %s but loaded %s. Use a fresh MATLAB session.',requested,env.ipoptVersion);
-env.ipoptDLL='';env.hslDLL='';env.blasDLL='';env.mumpsDLL='';
+env.ipoptDLL='';env.hslDLL='';env.blasDLL='';env.lapackDLL='';env.mumpsDLL='';
 if ispc && usejava('jvm')
     proc=System.Diagnostics.Process.GetCurrentProcess(); all=proc.Modules;
     for k=0:all.Count-1
@@ -68,10 +82,17 @@ if ispc && usejava('jvm')
         if strcmpi(char(mod.ModuleName),'libipopt-3.dll'),env.ipoptDLL=char(mod.FileName);end
         if contains(lower(char(mod.ModuleName)),'coinhsl'),env.hslDLL=char(mod.FileName);end
         if strcmpi(char(mod.ModuleName),'libblas.dll'),env.blasDLL=char(mod.FileName);end
+        if strcmpi(char(mod.ModuleName),'liblapack.dll'),env.lapackDLL=char(mod.FileName);end
         if contains(lower(char(mod.ModuleName)),'coinmumps'),env.mumpsDLL=char(mod.FileName);end
     end
 end
 if isempty(env.hslDLL),env.hslDLL=env.hsl;end
+if ~isempty(provider)
+    assert(strcmpi(blas,env.blasDLL)&&strcmpi(lapack,env.lapackDLL), ...
+        'hubocp:Provider','BLAS/LAPACK resolution mismatch. Use a new MATLAB process.');
+    env.blasSHA256=hubocp.sha256(blas);
+    env.lapackSHA256=hubocp.sha256(lapack);
+end
 cached=env;
 end
 

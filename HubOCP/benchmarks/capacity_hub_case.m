@@ -10,9 +10,10 @@ arguments
     job (1,1) struct=struct()
 end
 % Exclude the MATLAB startup and backend smoke probe from the timed region.
-assert(all(ismember(fieldnames(job),{'options','control'})),'hubocp:Job','Unknown job field.');
+assert(all(ismember(fieldnames(job),{'options','control','verifyKKT'})),'hubocp:Job','Unknown job field.');
 if ~isfield(job,'options'),job.options=struct();end
 if ~isfield(job,'control'),job.control=struct();end
+if ~isfield(job,'verifyKKT'),job.verifyKKT=false;end
 opt=job.options;
 assert(isempty(intersect(fieldnames(opt),{'intervals','mesh','warm','scheme'})), ...
     'hubocp:Job','This cold-start benchmark owns its initial mesh, scheme and start.');
@@ -33,7 +34,7 @@ for nm=fieldnames(job.control).'
         'coarsen','safety','maxSplit'}),'hubocp:Job','Unexpected adaptive control %s.',key);
     control.(key)=job.control.(key);
 end
-config=struct('nx',n,'options',opt,'adaptive',adaptive);
+config=struct('nx',n,'options',opt,'adaptive',adaptive,'verifyKKT',job.verifyKKT);
 if adaptive,config.control=control;end
 writelines(string(jsonencode(config,'PrettyPrint',true)),fullfile(out,'config.json'));
 proc=System.Diagnostics.Process.GetCurrentProcess();
@@ -90,7 +91,7 @@ try
     status.linearSolver=r.ipopt.solver;status.ipoptVersion=r.ipopt.version;
     status.graph_s=q.times.graph;status.threadLimit=environment.ompThreads;
     status.mapThreads=opt.threads;
-    status.lastIPOPT=r.ipopt;status.calls=r.calls;
+    status.lastIPOPT=r.ipopt;status.calls=r.calls;status.lastTiming=q.times;
     status.passed=status.passed && isfinite(status.objective) && all(isfinite(s.z)) ...
         && strcmpi(status.linearSolver,opt.ipopt.linear_solver);
     status.elapsedWithAudit_s=core+checkSeconds;
@@ -106,6 +107,14 @@ try
         status=rmfield(status,{'factor_s','callbacks_s'});
         status.worstSpacing_s=max(diff(s.T(1:2:end)));
         status.bestSpacing_s=min(diff(s.T(1:2:end)));
+    end
+    if job.verifyKKT
+        mark("kkt"); tk=tic;
+        kkt=hubocp.optimality(q,s);
+        status.kktCheck_s=toc(tk);
+        status.kkt=kkt;
+        status.passed=status.passed && kkt.finite && kkt.objective<=1e-8 && kkt.primal<=1e-6 ...
+            && max([kkt.stationarity kkt.dualFeasibility kkt.complementarity])<=1e-7;
     end
     mark("save");
     z=s.z;mesh=q.layout.parts{1}.mesh;
