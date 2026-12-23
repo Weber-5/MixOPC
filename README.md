@@ -38,7 +38,7 @@ disp(report.kkt)
 
 The optional backup permits one cold retry with the same linear solver and budgeted iteration count. Cancellation, invalid input and off-grid error requiring refinement are not retried. `report.history` contains each attempt. A KKT check re-evaluates the original unscaled NLP derivatives. It does not substitute for continuous-time validation.
 
-For large problems, set `opt.assembly = "csc"` to build the optional fixed-pattern scatter kernel with the configured MATLAB C MEX compiler. Run `assertSuccess(runtests('tests','IncludeSubfolders',true))` to include the native tests. Use `opt.cse = false` to skip CasADi common subexpression elimination and `opt.threads` to control mapped evaluation. The standard configuration uses MATLAB assembly, common subexpression elimination and one evaluation thread.
+For large problems, set `opt.assembly = "csc"` to build the optional fixed-pattern scatter kernel with the configured MATLAB C MEX compiler. Run `assertSuccess(runtests('tests','IncludeSubfolders',true))` to include the native tests. Use `opt.cse = false` to skip CasADi common subexpression elimination and `opt.threads` to control mapped evaluation. The standard configuration uses MATLAB assembly, SX graphs, common subexpression elimination and one evaluation thread. With `opt.graph = "mx"`, model functions must preserve CasADi MX expressions.
 
 ## Numerical scope
 
@@ -60,6 +60,31 @@ Use a fresh output name for each run. `-Adaptive -Intervals 6` starts residual-d
 - `-VerifyKKT` adds a separately timed physical-coordinate check after the normal audit. Pass `-MaxSeconds` for a monitored run limit and `-ReserveGiB` for the host memory reserve.
 - `HUB_IPOPT_VERSION` pins the expected version and rejects mismatches. `HUB_RUNTIME_BIN` can point to a Windows runtime directory. `HUB_LINALG_DIR` is optional and accepts a trusted, compatible LP64 pair named `libblas.dll` and `liblapack.dll` in an absolute directory. Use a fresh MATLAB process. Verify ABI compatibility before selecting a pair. No global library or path changes are required.
 - Inside `HubOCP`, use `addpath('benchmarks')` and `check = verify_hub_chain(runFolder,referenceFolder)` to replay each solution. The two directories must contain `solution.mat`. The optional reference is used only for post-solve checks. See [the measurement protocol](https://github.com/Weber-5/MixOPC/issues/32) and [baseline hotspot data](HubOCP/benchmarks/vtune-baseline.csv).
+
+## Reproduce the MA57 interior configuration
+
+The following command uses a 30-interval cold start, MX expressions, the compiled scatter kernel, AMD ordering and one thread per evaluation layer. It assumes the tested 64-bit Windows MSYS2 Ipopt 3.14.20 build with HSL, the pinned CasADi 3.7.2 OpenBLAS build and a configured MATLAB C compiler.
+
+```powershell
+./HubOCP/benchmarks/measure_hub_capacity.ps1 -States 32000 -Intervals 30 -Output mx32k -Interior -CasadiOpenBlas -VerifyKKT
+```
+
+`-Interior` selects `hubocp.interiorOptions('ma57','csc','mx')` with a 20-iteration test budget. Explicit `-Options` settings take precedence, subject to the benchmark accuracy requirements. The optional `-CasadiOpenBlas` flag verifies a known SHA-256 digest and stages a private LP64 library pair in MATLAB's preferences directory for the child process. Omit it for the installed BLAS. Independent thread controls are `-BlasThreads`, `-OmpThreads` and `-Options @{threads=4}`.
+
+From MATLAB inside `HubOCP`, check the two runs with
+
+```matlab
+addpath('benchmarks')
+root = fullfile('benchmarks','results');
+ref = fullfile(root,'fixed32k','n32000_k30');
+runDir = fullfile(root,'mx32k','n32000_k30');
+comparison = verify_hub_chain(runDir,ref);
+assert(comparison.passed)
+data = load(fullfile(runDir,'solution.mat'),'status');
+gradient = chain_design_gradient(32000,data.status.parameters);
+```
+
+The [32k measurements](HubOCP/benchmarks/results-32k.csv) use `time_s` for model construction through the final trajectory audit. This includes refinement, if used. MATLAB startup, backend probes, saving the solution, the extra KKT check and offline replay are excluded. `extra_kkt_s` records the extra check. `last_*` columns cover the final Ipopt pass. Stage timers can overlap. Blank cells indicate an unmeasured or inapplicable value. Rows marked `vtune=1` are instrumented. A successful Ipopt exit can still fail when the design or trajectory differs from the reference. See [the verifier](HubOCP/benchmarks/verify_hub_chain.m) for the thresholds.
 
 ## Acknowledgments
 
