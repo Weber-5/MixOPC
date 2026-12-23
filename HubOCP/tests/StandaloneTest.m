@@ -34,6 +34,28 @@ classdef StandaloneTest < matlab.unittest.TestCase
             tc.verifyEqual(nnz(triu(n.raw.hs,1)),0);
         end
 
+        function matrixGraph(tc)
+            [p,g]=hubocp.chain(55);
+            [ph,gh]=hubocp.hybridExample();
+            [ps,gs]=hubocp.scenarios(25,2,false);
+            for pair={{p,g},{ph,gh},{ps,gs}}
+                prob=pair{1}{1}; guess=pair{1}{2};
+                opts=struct('intervals',7,'cse',false);
+                [base,cache]=hubocp.transcribe(prob,guess,opts);
+                opts.graph="mx";
+                tc.verifyError(@()hubocp.transcribe(prob,guess,opts,cache),'hubocp:Cache');
+                fast=hubocp.transcribe(prob,guess,opts);
+                x=base.z0;lambda=sin((1:numel(base.cl)).');
+                a=base.funcs;b=fast.funcs;
+                tc.verifyLessThan(norm(a.constraints(x)-b.constraints(x),inf),1e-10);
+                tc.verifyLessThan(norm(a.gradient(x)-b.gradient(x),inf),1e-10);
+                tc.verifyLessThan(norm(a.jacobian(x)-b.jacobian(x),inf),1e-10);
+                tc.verifyLessThan(norm(a.hessian(x,.3,lambda)-b.hessian(x,.3,lambda),inf),1e-10);
+                dr=hubocp.derivativeCheck(fast,[],2);
+                tc.verifyTrue(dr.Pass,evalc('disp(dr)'));
+            end
+        end
+
         function scalingAndMultipliers(tc,scaling)
             [p,g]=hubocp.hybridExample();
             o=struct('intervals',12,'scale',scaling,'objectiveScale',.41,'rankCheck',true);
@@ -127,6 +149,49 @@ classdef StandaloneTest < matlab.unittest.TestCase
             tc.verifyFalse(bad.success);
             tc.verifyTrue(bad.solverSuccess);
             tc.verifyEqual(numel(bad.history),1);
+        end
+
+        function checkedRetry(tc)
+            [p,g]=hubocp.chain(100);
+            opt=hubocp.interiorOptions();opt.intervals=30;
+            opt.ipopt.mu_init=1e-8;
+            n=hubocp.transcribe(p,g,opt);
+            [~,r]=hubocp.solveChecked(n,struct('mu_init',1e-11),dual=1e-10);
+            tc.verifyTrue(r.success);
+            tc.verifyEqual([r.history.accepted],[false true]);
+            tc.verifyLessThanOrEqual(r.totalIterations,n.opt.ipopt.max_iter);
+            n.funcs.iterfunc=@(~,~,~)false;
+            [~,stop]=hubocp.solveChecked(n,struct('mu_init',1e-11));
+            tc.verifyFalse(stop.success);
+            tc.verifyEqual(stop.status,5);
+            tc.verifyEqual(numel(stop.history),1);
+        end
+
+        function objectiveOnlyScaling(tc)
+            [p,g]=hubocp.chain(30);
+            a=hubocp.transcribe(p,g,struct('intervals',8));
+            b=hubocp.transcribe(p,g,struct('intervals',8,'objectiveScale',1e4));
+            q=a.z0;lam=cos((1:numel(a.cl)).');
+            tc.verifyEqual(a.funcs.constraints(q),b.funcs.constraints(q));
+            tc.verifyEqual(a.funcs.jacobian(q),b.funcs.jacobian(q));
+            tc.verifyEqual(a.funcs.objective(q)*1e4,b.funcs.objective(q));
+            tc.verifyEqual(a.funcs.gradient(q)*1e4,b.funcs.gradient(q));
+            tc.verifyEqual(a.funcs.hessian(q,1e4,lam),b.funcs.hessian(q,1,lam));
+        end
+
+        function independentDesignSensitivity(tc)
+            original=path;tc.addTeardown(@()path(original));
+            addpath(fullfile(fileparts(fileparts(mfilename('fullpath'))),'benchmarks'));
+            p=[.32;.49];h=1e-5;
+            [grad,value,margin]=chain_design_gradient(37,p,80);
+            tc.verifyGreaterThan(margin,0);
+            tc.verifyGreaterThan(value,0);
+            for k=1:2
+                d=zeros(2,1);d(k)=h;
+                [~,a]=chain_design_gradient(37,p+d,80);
+                [~,b]=chain_design_gradient(37,p-d,80);
+                tc.verifyEqual(grad(k),(a-b)/(2*h),'AbsTol',1e-9);
+            end
         end
 
         function pulseMeetsIndependentBounds(tc)

@@ -28,9 +28,17 @@ if opt.derivative=="fd"
     return
 end
 ticGraph=tic;
-v=casadi.SX.sym('v',n); ab=casadi.SX.sym('mesh',2);
+if opt.graph=="mx"
+    symbol=@casadi.MX.sym;
+else
+    symbol=@casadi.SX.sym;
+end
+v=symbol('v',n); ab=symbol('mesh',2);
 y=local(v,ab);
-if ~isa(y,'casadi.SX'), y=casadi.SX(y); end
+if isnumeric(y) || isa(y,'casadi.DM')
+    if opt.graph=="mx",y=casadi.MX(y);else,y=casadi.SX(y);end
+end
+assert(strcmp(class(v),class(y)),'hubocp:GraphType','Callback must preserve the selected graph type.');
 assert(isequal(size(y),[m+1 1]),'hubocp:Block','Expected %d outputs, got %d.',m+1,numel(y));
 y=densify(y);
 mark=toc(ticGraph);b.profile(1)=mark;
@@ -48,7 +56,7 @@ cfg=struct('cse',opt.cse);
 fns={casadi.Function('values',{v,ab},{y},cfg),casadi.Function('derivatives',{v,ab},{J},cfg)};
 stamp=toc(ticGraph);b.profile(3)=stamp-mark;mark=stamp;
 if opt.hessian=="exact"
-    lam=casadi.SX.sym('multipliers',m+1);
+    lam=symbol('multipliers',m+1);
     [H,b.hi,b.hj]=entries(hessian(lam.'*y,v),true);
     stamp=toc(ticGraph);b.profile(4)=stamp-mark;mark=stamp;
     fns{3}=casadi.Function('curvature',{v,ab,lam},{H},cfg);
@@ -82,7 +90,7 @@ if lower
     keep=i>=j;i=i(keep);j=j(keep);
 end
 if isempty(i)
-    v=casadi.SX.zeros(0,1);
+    if isa(A,'casadi.MX'),v=casadi.MX.zeros(0,1);else,v=casadi.SX.zeros(0,1);end
 else
     v=reshape(densify(A(i+size(A,1)*(j-1))),numel(i),1);
 end

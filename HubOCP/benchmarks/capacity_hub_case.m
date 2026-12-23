@@ -10,10 +10,11 @@ arguments
     job (1,1) struct=struct()
 end
 % Exclude the MATLAB startup and backend smoke probe from the timed region.
-assert(all(ismember(fieldnames(job),{'options','control','verifyKKT'})),'hubocp:Job','Unknown job field.');
+assert(all(ismember(fieldnames(job),{'options','control','verifyKKT','interior'})),'hubocp:Job','Unknown job field.');
 if ~isfield(job,'options'),job.options=struct();end
 if ~isfield(job,'control'),job.control=struct();end
 if ~isfield(job,'verifyKKT'),job.verifyKKT=false;end
+if ~isfield(job,'interior'),job.interior=false;end
 opt=job.options;
 assert(isempty(intersect(fieldnames(opt),{'intervals','mesh','warm','scheme'})), ...
     'hubocp:Job','This cold-start benchmark owns its initial mesh, scheme and start.');
@@ -21,8 +22,25 @@ opt.intervals=K;
 if ~isfield(opt,'ipopt'),opt.ipopt=struct();end
 ip=opt.ipopt;
 if ~isfield(ip,'linear_solver'),ip.linear_solver='ma57';end
+if job.interior
+    preset=hubocp.interiorOptions(ip.linear_solver,'csc','mx');
+    preset.ipopt.max_iter=20;
+    for nm=fieldnames(preset.ipopt).'
+        key=nm{1};
+        if ~isfield(ip,key),ip.(key)=preset.ipopt.(key);end
+    end
+    for key={'cse','assembly','graph'}
+        if ~isfield(opt,key{1}),opt.(key{1})=preset.(key{1});end
+    end
+end
 if strcmpi(ip.linear_solver,'ma57')&&~isfield(ip,'ma57_pivtol'),ip.ma57_pivtol=1e-6;end
-ip.tol=1e-8;ip.constr_viol_tol=1e-8;ip.dual_inf_tol=1e-7;ip.compl_inf_tol=1e-7;
+% Strict diagnostic runs may tighten the tolerances, never relax them.
+ceilings=struct('tol',1e-8,'constr_viol_tol',1e-8,'dual_inf_tol',1e-7,'compl_inf_tol',1e-7);
+for nm=fieldnames(ceilings).'
+    key=nm{1};
+    if ~isfield(ip,key),ip.(key)=ceilings.(key);end
+    validateattributes(ip.(key),{'double'},{'real','finite','positive','scalar','<=',ceilings.(key)});
+end
 ip.acceptable_iter=0;ip.print_level=5;ip.print_timing_statistics='yes';
 opt.ipopt=ip;
 opt=hubocp.options(opt);

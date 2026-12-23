@@ -34,7 +34,7 @@ if opt.rankCheck || opt.scale~="none"
         end
     end
 end
-plain=opt.scale=="none"&&sf==1;allRows=all(active);
+plain=opt.scale=="none";allRows=all(active);
 sx=[];sc=[];
 if ~plain,sx=spdiags(dx,0,nv,nv);sc=spdiags(dc,0,nc,nc);end
 js=raw.js;hs=raw.hs;
@@ -56,6 +56,7 @@ nlp.rank=rank; nlp.counts=@counts;
         if isequal(q,lastV),return;end
         if plain
             [f,c]=raw.values(q);
+            if sf~=1,f=f*sf;end
             if ~allRows,c=c(active);end
         else
             [f,c]=raw.values(q.*dx+shift);
@@ -67,6 +68,7 @@ nlp.rank=rank; nlp.counts=@counts;
         if isequal(q,lastJ),return;end
         if plain
             [g,jac]=raw.derivatives(q);
+            if sf~=1,g=g*sf;end
             if ~allRows,jac=jac(active,:);end
         else
             [g,jac]=raw.derivatives(q.*dx+shift);
@@ -93,7 +95,7 @@ nlp.rank=rank; nlp.counts=@counts;
             lam=zeros(raw.ns,1);lam(active)=lambda;
         end
         if plain
-            H=raw.curvature(q,sigma,lam);
+            H=raw.curvature(q,sigma*sf,lam);
         else
             lam(active)=lam(active).*dc;
             H=sx*raw.curvature(q.*dx+shift,sigma*sf,lam)*sx;

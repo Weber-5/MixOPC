@@ -6,6 +6,9 @@ solver=hubocp.linearSolver(solver);
 persistent cached
 requested=getenv('HUB_IPOPT_VERSION');
 provider=getenv('HUB_LINALG_DIR');
+if ~isempty(provider) && strcmp(requested,'3.14.4')
+    error('hubocp:Provider','Use the toolbox BLAS/LAPACK pair with the 3.14.4 Windows build.');
+end
 if ~isempty(cached)&&strcmp(cached.linearSolver,solver)&&strcmpi(which('ipopt'),cached.ipopt)&& ...
         strcmpi(which('casadiMEX'),cached.casadiMex)&&strcmpi(which('ipopt_win_mingw'),cached.ipoptMex)
     assert((isempty(requested)||strcmp(requested,cached.ipoptVersion))&&strcmp(provider,cached.provider), ...
@@ -54,8 +57,20 @@ if ~isempty(provider)
     blas=char(java.io.File(fullfile(provider,'libblas.dll')).getCanonicalPath());
     lapack=char(java.io.File(fullfile(provider,'liblapack.dll')).getCanonicalPath());
     assert(isfile(blas)&&isfile(lapack),'hubocp:Provider','Incomplete BLAS/LAPACK pair.');
-    java.lang.System.load(blas);
-    java.lang.System.load(lapack);
+    existing=System.Diagnostics.Process.GetCurrentProcess().Modules;
+    for i=0:existing.Count-1
+        m=existing.Item(i);
+        if strcmpi(char(m.ModuleName),'libblas.dll') || strcmpi(char(m.ModuleName),'liblapack.dll')
+            assert(any(strcmpi(char(m.FileName),{blas,lapack})),'hubocp:Provider', ...
+                'Another BLAS/LAPACK pair is already loaded. Use a fresh MATLAB process.');
+        end
+    end
+    try
+        java.lang.System.load(blas);
+        java.lang.System.load(lapack);
+    catch err
+        error('hubocp:Provider','Cannot load the LP64 pair. Start a new process with a compatible runtime. %s',err.message);
+    end
 end
 env.hsl='';
 [status,log]=probe(env.hsl,solver);

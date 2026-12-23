@@ -2,7 +2,7 @@ function [f,g,L] = point(p,x,u,par,t)
 %POINT Vectorized physical ICLOCS callback. Each row is a node.
 data=p.data;
 dyn=data.InternalDynamics;
-if isa(x,'casadi.SX') && isfield(data,'symbolicDynamics'),dyn=data.symbolicDynamics;end
+if (isa(x,'casadi.SX')||isa(x,'casadi.MX')) && isfield(data,'symbolicDynamics'),dyn=data.symbolicDynamics;end
 if isfield(data,'outputCount'), count=data.outputCount; else, count=nargout(dyn); end
 switch count
     case 1, f=dyn(x,u,par,t,data);g=zeros(size(x,1),0);

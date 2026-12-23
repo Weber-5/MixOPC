@@ -8,11 +8,14 @@ param(
     [int]$ReserveGiB=12,
     [switch]$Adaptive,
     [switch]$VerifyKKT,
+    [switch]$Interior,
+    [switch]$CasadiOpenBlas,
     [string]$Output='capacity',
     [string]$OutputRoot=(Join-Path $PSScriptRoot 'results'),
     [hashtable]$Options=@{},
     [hashtable]$Control=@{},
     [ValidateRange(1,256)][int]$OmpThreads=1,
+    [ValidateRange(1,16)][int]$BlasThreads=1,
     [ValidateRange(0,86400)][int]$MaxSeconds=0,
     [string]$VTuneExe=''
 )
@@ -24,7 +27,11 @@ $exe=(Get-Command 'matlab.exe' -CommandType Application | Select-Object -First 1
 $matlab64=Join-Path (Split-Path -Parent $exe) 'win64/MATLAB.exe'
 $profile=($VTuneExe.Length -gt 0)
 if($profile -and (!(Test-Path -LiteralPath $VTuneExe -PathType Leaf) -or !(Test-Path -LiteralPath $matlab64 -PathType Leaf))){throw 'VTune and the 64-bit MATLAB executable are required.'}
-$childEnvironment=@{OMP_NUM_THREADS="$OmpThreads";OMP_DYNAMIC='FALSE';OPENBLAS_NUM_THREADS='1';MKL_NUM_THREADS='1'}
+$childEnvironment=@{OMP_NUM_THREADS="$OmpThreads";OMP_DYNAMIC='FALSE';OPENBLAS_NUM_THREADS="$BlasThreads";MKL_NUM_THREADS="$BlasThreads"}
+if($CasadiOpenBlas){
+    if($env:HUB_IPOPT_VERSION -and $env:HUB_IPOPT_VERSION -ne '3.14.20'){throw 'This OpenBLAS pair was validated for the MSYS2 build of Ipopt 3.14.20.'}
+    $childEnvironment.HUB_IPOPT_VERSION='3.14.20'
+}
 $cores=[Environment]::ProcessorCount
 $ci=[Globalization.CultureInfo]::InvariantCulture
 if (-not ('HubCapacityResource' -as [type])) {
@@ -111,8 +118,10 @@ foreach($n in $States){
     $inputPath=$target.Replace("'","''")
     $useAdaptive=if($Adaptive){'true'}else{'false'}
     $request=Join-Path $target 'request.json'
-    @{options=$Options;control=$Control;verifyKKT=[bool]$VerifyKKT} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $request -Encoding utf8
-    $cmd="restoredefaultpath;addpath(pwd,fullfile(pwd,'benchmarks'));out='$inputPath';job=jsondecode(fileread(fullfile(out,'request.json')));capacity_hub_case(out,$n,$Intervals,$useAdaptive,job);"
+    @{options=$Options;control=$Control;verifyKKT=[bool]$VerifyKKT;interior=[bool]$Interior} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $request -Encoding utf8
+    $startup="restoredefaultpath;addpath(pwd,fullfile(pwd,'benchmarks'));"
+    if($CasadiOpenBlas){$startup+="setenv('HUB_LINALG_DIR',hubocp.prepareOpenBlas());"}
+    $cmd=$startup+"out='$inputPath';job=jsondecode(fileread(fullfile(out,'request.json')));capacity_hub_case(out,$n,$Intervals,$useAdaptive,job);"
     $params=@('-wait','-sd',('"'+$root+'"'),'-batch',('"'+$cmd+'"'))
     $program=$exe
     if($profile){
@@ -178,7 +187,7 @@ foreach($n in $States){
     $markers=@{}
     foreach($row in $stages){$markers[$row.Stage]=$row}
     $summary=[ordered]@{nx=$n;intervals=$Intervals;PID=$actual;ExitCode=$launcher.ExitCode;ReserveGiB=$ReserveGiB;GuardStop=$guard;SampleMs=$SampleMs
-        OmpThreads=$OmpThreads;TimeLimit=$MaxSeconds;TimedOut=$timedOut;Profiled=$profile
+        OmpThreads=$OmpThreads;BlasThreads=$BlasThreads;TimeLimit=$MaxSeconds;TimedOut=$timedOut;Profiled=$profile
         PhysicalGiB=$first.PhysicalBytes/1GB;InitialFreeGiB=$first.AvailBytes/1GB;InitialCommitHeadroomGiB=$first.CommitHeadroomBytes/1GB
         PeakProcessGiB=($rows|Measure-Object -Property PeakWSBytes -Maximum).Maximum/1GB
         SessionReadMiB=($rows[-1].ReadBytes-$first.ReadBytes)/1MB;SessionWriteMiB=($rows[-1].WriteBytes-$first.WriteBytes)/1MB
