@@ -45,48 +45,55 @@ For large problems, set `opt.assembly = "csc"` to build the optional fixed-patte
 - The input follows a subset of the ICLOCS problem and guess conventions. The synthetic examples run independently of ICLOCS, ADiGator and industry models. See [chain.m](HubOCP/+hubocp/chain.m) and [hybridExample.m](HubOCP/+hubocp/hybridExample.m).
 - The default is Hermite–Simpson with explicit midpoints, sparse CasADi derivatives and the exact Lagrangian Hessian. The implementation also includes trapezoidal, backward Euler and two-stage Radau IIA formulas.
 - `report.success` covers the NLP exit and node feasibility. Check intersample violations and local dynamical error separately. `hubocp.refine` supports residual-based subdivision and warm starts. For prescribed mode changes, separate the smooth phases and define the reset constraints.
-- The 32,000-state chain is a synthetic benchmark with 3,200 algebraic variables. It does not validate the physics or protection logic of a power system.
+- The current [performance case](HubOCP/%2Bhubocp/benchmark.json) is a synthetic index-1 DAE with **96,000 differential states, 9,600 algebraic variables and two shared design parameters**. It does not validate the physics or protection logic of a power system. The small examples and unit tests remain inexpensive.
 
-## Reproduce a single CPU run
+## Reproduce the 96k benchmark
 
-On Windows with PowerShell 7.4 or newer, the launcher uses a fresh process and resets the MATLAB path inside that process. Supply the two dependency paths above as environment variables. From the repository root, run
-
-```powershell
-./HubOCP/benchmarks/measure_hub_capacity.ps1 -States 32000 -Intervals 30 -Output fixed32k
-```
-
-Use a fresh output name for each run. `-Adaptive -Intervals 6` starts residual-driven refinement. `-Options @{ipopt=@{linear_solver='ma97'}} -OmpThreads 4` requests an HSL parallel configuration. `-VTuneExe` accepts the full path to the VTune CLI for user-mode Hotspots sampling. Report unprofiled wall times separately from sampled CPU time. The default output directory is ignored by Git.
-
-- `-VerifyKKT` adds a separately timed physical-coordinate check after the normal audit. `-Replay` adds an offline trajectory check. `-Reference` takes the directory of a previous solution, implies replay, and rejects a mismatched result. The reference is loaded only after the new solution is saved. Pass `-MaxSeconds` for a monitored run limit and `-ReserveGiB` for the host memory reserve.
-- `HUB_IPOPT_VERSION` pins the expected version and rejects mismatches. `HUB_RUNTIME_BIN` can point to a Windows runtime directory. `HUB_LINALG_DIR` is optional and accepts a trusted, compatible LP64 pair named `libblas.dll` and `liblapack.dll` in an absolute directory. Use a fresh MATLAB process. Verify ABI compatibility before selecting a pair. No global library or path changes are required.
-- Inside `HubOCP`, use `addpath('benchmarks')` and `check = verify_hub_chain(runFolder,referenceFolder)` to replay each solution. The two directories must contain `solution.mat`. The optional reference is used only for post-solve checks. See [the measurement protocol](https://github.com/Weber-5/MixOPC/issues/32) and [baseline hotspot data](HubOCP/benchmarks/vtune-baseline.csv).
-
-## Reproduce the MA57 interior configuration
-
-The following command uses a 30-interval cold start, MX expressions, the compiled scatter kernel, AMD ordering and one thread per evaluation layer. It assumes the tested 64-bit Windows MSYS2 Ipopt 3.14.20 build with HSL, the pinned CasADi 3.7.2 OpenBLAS build and a configured MATLAB C compiler.
+The benchmark uses MATLAB R2025b on Windows, PowerShell 7.4 or newer, the MSYS2 Ipopt 3.14.20 build with MA57, a configured MATLAB C MEX compiler and the tested CasADi 3.7.2 distribution. Set `CASADI_MATLAB` and `IPOPT_MATLAB` as described above. The launcher resets the MATLAB search path inside the child process. Run from the checkout root with fresh output names.
 
 ```powershell
-./HubOCP/benchmarks/measure_hub_capacity.ps1 -States 32000 -Intervals 30 -Output mx32k -Interior -CasadiOpenBlas -VerifyKKT -Reference ./HubOCP/benchmarks/results/fixed32k/n32000_k30
+$bench = './HubOCP/benchmarks/measure_hub_capacity.ps1'
+& $bench -Output balanced96
+& $bench -Output adaptive_final96 -Adaptive -Reference ./HubOCP/benchmarks/results/balanced96/n96000_k30
 ```
 
-`-Interior` selects `hubocp.interiorOptions('ma57','csc','mx')` with a 20-iteration test budget. Explicit `-Options` settings take precedence, subject to the benchmark accuracy requirements. The optional `-CasadiOpenBlas` flag verifies a known SHA-256 digest and stages a private LP64 library pair in MATLAB's preferences directory for the child process. Omit it for the installed BLAS. Independent thread controls are `-BlasThreads`, `-OmpThreads` and `-Options @{threads=4}`.
+Omitting `-States` selects the versioned benchmark. Fixed runs use 30 Hermite–Simpson intervals, 61 nodes, 6,345,602 free variables and 6,345,600 equality constraints. The initial design is (0.25, 0.55). A fixed-grid reference is used only after the candidate is saved. `-Adaptive` starts with a six-interval error estimate. It uses a 120-step RK4 pilot at the original guess to select the first optimization grid. The pilot never supplies a warm start or eliminates algebraic variables from the NLP. Only apply this predictor to a smooth initial-value problem with a consistent input policy.
 
-From MATLAB inside `HubOCP`, check the two runs with
+- The baseline enables physical-coordinate KKT checks and independent trajectory replay. Its options are explicit in [benchmark.json](HubOCP/%2Bhubocp/benchmark.json). In MATLAB, `[p,g,opt,cfg] = hubocp.benchmarkCase()` builds the case without starting the solver.
+- An explicit `-States N` selects the general runner, preserving custom sizes and the standard numerical defaults. `-Interior`, `-VerifyKKT`, `-Replay` and `-CasadiOpenBlas` are separate opt-ins on that path. Use `-InitialDesign` to change the two initial parameters. Use `-Options` for numerical settings and `-Control` for refinement settings.
+- The benchmark pins an OpenBLAS build by SHA-256. It stages a private LP64 pair from the local CasADi distribution in MATLAB's preferences directory. Use `-CasadiOpenBlas:$false` for the installed BLAS. The independent thread controls are `-BlasThreads`, `-OmpThreads` and `-Options @{threads=4}`. `HUB_IPOPT_VERSION` checks the expected Ipopt version. `HUB_RUNTIME_BIN` and `HUB_LINALG_DIR` can point to compatible Windows runtime and BLAS/LAPACK directories. Use a new process when changing libraries.
+- The launcher reserves 16 GiB of available memory and commit headroom in addition to the working set. Use `-ReserveGiB` and `-MaxSeconds` to control monitored limits. A fixed 96k run used about 28 GiB of working set on the test host. The full memory commitment can be higher.
+- For CPU sampling pass `-VTuneExe` with the path to the VTune CLI. For solver-only profiling use `-VerifyKKT:$false -Replay:$false` and verify the saved solution separately. The launcher starts the 64-bit target paused and resumes sampling after initialization. Do not use instrumented wall time as the speed measurement.
+
+## Validation and measurements
+
+Run the offline checks from MATLAB inside `HubOCP`.
 
 ```matlab
 addpath('benchmarks')
 root = fullfile('benchmarks','results');
-ref = fullfile(root,'fixed32k','n32000_k30');
-runDir = fullfile(root,'mx32k','n32000_k30');
-comparison = verify_hub_chain(runDir,ref);
-assert(comparison.passed)
+ref = fullfile(root,'balanced96','n96000_k30');
+runDir = fullfile(root,'adaptive_final96','n96000_k6');
+[runs,pair] = compare_hub_runs(ref,runDir);
+disp(pair)
 data = load(fullfile(runDir,'solution.mat'),'status');
-gradient = chain_design_gradient(32000,data.status.parameters);
+gradient = chain_design_gradient(data.status.nx,data.status.parameters);
 ```
 
-The [32k measurements](HubOCP/benchmarks/results-32k.csv) use `time_s` for model construction through the final trajectory audit. This includes refinement, if used. MATLAB startup, backend probes, saving the solution, the extra KKT check and offline replay are excluded. `extra_kkt_s` records the extra check. `last_*` columns cover the final Ipopt pass. Stage timers can overlap. Blank cells indicate an unmeasured or inapplicable value. Rows marked `vtune=1` are instrumented. A successful Ipopt exit can still fail when the design or trajectory differs from the reference. See [the verifier](HubOCP/benchmarks/verify_hub_chain.m) for the thresholds.
+[96k measurements](HubOCP/benchmarks/results-96k.csv) · [VTune CPU samples](HubOCP/benchmarks/vtune-96k.csv) · [96k acceptance criteria](https://github.com/Weber-5/MixOPC/issues/40) · [Archived 32k measurements](HubOCP/benchmarks/results-32k.csv)
 
-The run IDs identify individual experiments, not population statistics. `ivp_grad_inf` is an extra diagnostic for selected runs. It measures the infinity norm of the two design derivatives of the continuous objective using forward sensitivities and a 300-step RK4 integration. It is meaningful for this smooth benchmark with inactive box bounds. See [the linear-solver experiments](https://github.com/Weber-5/MixOPC/issues/36).
+One measured pair on a 24-core Windows host with RAM of 128 GiB is shown below. Both solves used identical backend settings, the original initial guess and three Ipopt iterations.
+
+| 96k case | Intervals | Free variables | Time including trajectory audit | Extra KKT check | Extra RK4 replay | Peak working set |
+|---|---:|---:|---:|---:|---:|---:|
+| Fixed reference (`balanced96`) | 30 | 6,345,602 | 127.43 s | 6.57 s | 3.98 s | 27.33 GiB |
+| Adaptive (`adaptive_final96`) | 19 | 4,022,402 | 84.27 s | 4.11 s | 3.95 s | 18.05 GiB |
+
+The maximum absolute parameter difference was 1.04e-6 and the objective difference was 7.30e-9. Adaptive mesh selection took 1.49 s and is included in the measured time. The six-interval pilot did not run an NLP. The earlier `fixed96` row in the data file is the initial reference before separating shared parameter columns and adjusting the initial bound multipliers.
+
+`time_s` covers model construction through the final trajectory audit, including mesh prediction, refinement and retries. Startup, the solver probe, saving, the extra KKT evaluation and offline replay are excluded. `last_*` columns describe the last Ipopt pass. Timers can overlap. Blank cells indicate an unobserved or inapplicable value. `vtune=1` marks instrumented runs. Each row is one experiment. A successful Ipopt exit can still fail the [independent reference checks](HubOCP/benchmarks/verify_hub_chain.m). The design gradient is an additional diagnostic for this smooth model with inactive box bounds.
+
+Two unsuccessful trials are retained for traceability. Attaching a sampling session to an already slow six-interval solve ended in an access violation without usable samples. A separate pilot trial reached the optimizer exit but failed while exporting timing metadata. Both are excluded from speed claims. The launcher now starts the target under VTune and the export path has a regression test.
 
 ## Acknowledgments
 

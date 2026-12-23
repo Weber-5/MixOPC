@@ -8,7 +8,7 @@ costTime=tic;
 settings=struct('defect',1e-5,'violation',1e-5,'locks',[],'rounds',7, ...
     'maxIntervals',2000,'samples',9,'coarsen',false,'dual',false, ...
     'policy',"order",'probes',0,'safety',1.2,'maxSplit',16,'reuse',true, ...
-    'monitor',[]);
+    'monitor',[],'pilotInputs',[]);
 names=fieldnames(control);
 for i=1:numel(names)
     key=names{i};assert(isfield(settings,key),'hubocp:Refine','Unknown refinement option %s.',key);
@@ -25,6 +25,8 @@ assert(settings.probes==0||settings.probes>=8,'hubocp:Probe','Use zero or at lea
 validateattributes(settings.rounds,{'numeric'},{'positive','integer','scalar'});
 validateattributes(settings.maxIntervals,{'numeric'},{'positive','integer','scalar'});
 validateattributes(settings.samples,{'numeric'},{'positive','integer','scalar'});
+assert(isempty(settings.pilotInputs)||isa(settings.pilotInputs,'function_handle'), ...
+    'hubocp:Pilot','pilotInputs must be a function of (x,p,t,data).');
 opt=hubocp.options(user);
 layout=hubocp.layout(p,g,opt); n=numel(layout.parts);meshes=cell(n,1);locks=meshes;
 pilot=cell(n,1);
@@ -33,7 +35,11 @@ for k=1:n
     assert(all(t(:)>=0 & t(:)<=1),'hubocp:Refine','Mesh locks must be in [0,1].');
     locks{k}=unique([0 t(:).' 1]);
     if ~isempty(opt.mesh), locks{k}=unique([locks{k} layout.parts{k}.mesh]); end
-    [meshes{k},pilot{k}]=hubocp.predictMesh(layout,k,settings,locks{k});
+    if isempty(settings.pilotInputs)
+        [meshes{k},pilot{k}]=hubocp.predictMesh(layout,k,settings,locks{k});
+    else
+        [meshes{k},pilot{k}]=hubocp.simulatedMesh(layout,settings,locks{k});
+    end
     assert(numel(meshes{k})<=settings.maxIntervals+1,'hubocp:MeshBudget','Initial grid exceeds budget.');
 end
 history=table;previous=[];met=false;cache=[];probeSeconds=toc(costTime);

@@ -1,0 +1,43 @@
+{
+  "name": "chain96k",
+  "nx": 96000,
+  "ny": 9600,
+  "intervals": 30,
+  "adaptiveStart": 6,
+  "initialDesign": [0.25, 0.55],
+  "ipoptVersion": "3.14.20",
+  "casadiOpenBlas": true,
+  "ompThreads": 1,
+  "blasThreads": 1,
+  "reserveGiB": 16,
+  "control": {
+    "pilot": true,
+    "probes": 120,
+    "safety": 1.2,
+    "dual": true,
+    "reuse": true
+  },
+  "options": {
+    "graph": "mx",
+    "separateParameters": true,
+    "cse": false,
+    "assembly": "csc",
+    "threads": 1,
+    "hessian": "exact",
+    "ipopt": {
+      "linear_solver": "ma57",
+      "ma57_pivot_order": 2,
+      "ma57_pivtol": 0.0001,
+      "ma57_pre_alloc": 2.2,
+      "mu_strategy": "monotone",
+      "mu_init": 1e-11,
+      "bound_mult_init_val": 3.3333333333333334e-8,
+      "constr_mult_init_max": 0,
+      "max_iter": 20,
+      "tol": 1e-8,
+      "constr_viol_tol": 1e-8,
+      "dual_inf_tol": 1e-12,
+      "compl_inf_tol": 1e-7
+    }
+  }
+}

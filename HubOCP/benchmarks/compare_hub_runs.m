@@ -1,0 +1,53 @@
+function [runs,pair]=compare_hub_runs(fixed,adaptive)
+%COMPARE_HUB_RUNS Compare two completed cold runs with matched solver settings.
+% Reject profiles, incomplete runs, incompatible runtimes and displaced optima.
+arguments
+    fixed (1,1) string
+    adaptive (1,1) string
+end
+folders=[fixed adaptive];runs=table();
+for i=1:2
+    folder=folders(i);
+    u=readRecord(folder,'usage.json'); e=readRecord(folder,'runtime.json');
+    c=readRecord(folder,'config.json');d=readRecord(folder,'result.json');
+    assert(u.ExitCode==0 && ~u.GuardStop && ~u.Profiled && u.passed && d.passed && ...
+        d.status==0 && d.adaptive==(i==2) && d.nx==c.nx && d.ny==ceil(c.nx/10) && ...
+        d.initialK==c.options.intervals && c.adaptive==d.adaptive && ...
+        strcmpi(e.linearSolver,d.linearSolver) && strcmp(e.ipoptVersion,d.ipoptVersion), ...
+        'hubocp:Comparison','Require a successful fixed case followed by a successful adaptive case.');
+    settings=rmfield(c.options,{'intervals','mesh'});
+    identity=struct('nx',c.nx,'settings',settings,'initial',c.initialDesign(:), ...
+        'platform',e.platform,'matlab',e.matlab,'casadi',e.casadi,'ipopt',e.ipoptVersion, ...
+        'linear',e.linearSolver,'blas',e.blasDLL,'ompThreads',e.ompThreads,'blasThreads',e.blasThreads);
+    if isfield(e,'blasSHA256')
+        identity.blas=e.blasSHA256;identity.lapack=e.lapackSHA256;
+    end
+    if i==1
+        fingerprint=identity;
+    else
+        assert(isequaln(identity,fingerprint),'hubocp:Comparison', ...
+            'Runtime, dimensions, solver settings or starting design differ.');
+    end
+    independent=verify_hub_chain(folder,fixed);
+    assert(independent.passed,'hubocp:Comparison','Independent solution check failed.');
+    passes=1;if isfield(d,'passes'),passes=d.passes;end
+    grid="fixed";if i==2,grid="adaptive";end
+    row=table(grid,passes,d.K,d.freeNLP,d.iterations,d.objective,d.parameters(1),d.parameters(2), ...
+        d.nodeGap,d.offGrid,d.localError,d.dual,d.complementarity,d.elapsedWithAudit_s, ...
+        u.buildAndSolve.MeanCPU_pct,u.PeakProcessGiB,u.solutionMiB,independent.rk4X, ...
+        independent.rk4Y,independent.rk4Objective,independent.halfStepGap, ...
+        'VariableNames',{'Grid','Rounds','Intervals','FreeVariables','Iterations','Cost','P1','P2', ...
+        'NodeGap','OffGrid','LocalError','Dual','Complementarity','Wall_s','MeanCPU_pct','PeakGiB', ...
+        'SolutionMiB','RK4maxX','RK4maxY','RK4costGap','RefHalving'});
+    runs=[runs;row]; %#ok<AGROW>
+end
+times=runs.Wall_s;mem=runs.PeakGiB;
+pair=table(times(1),times(2),times(1)/times(2),100*(1-times(2)/times(1)), ...
+    independent.objectiveGap,independent.parameterGap,mem(1),mem(2),100*(1-mem(2)/mem(1)), ...
+    'VariableNames',{'Fixed_s','Adaptive_s','Ratio','Saved_pct','ObjectiveGap', ...
+    'ParameterGap','FixedPeakGiB','AdaptivePeakGiB','PeakSaved_pct'});
+end
+
+function value=readRecord(folder,name)
+value=jsondecode(fileread(fullfile(folder,name)));
+end

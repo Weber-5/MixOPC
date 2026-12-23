@@ -2,7 +2,7 @@
 # One fresh MATLAB process per case. No persistent path or thread changes.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][int[]]$States,
+    [int[]]$States,
     [int]$Intervals=30,
     [int]$SampleMs=500,
     [int]$ReserveGiB=12,
@@ -16,6 +16,7 @@ param(
     [string]$OutputRoot=(Join-Path $PSScriptRoot 'results'),
     [hashtable]$Options=@{},
     [hashtable]$Control=@{},
+    [ValidateCount(2,2)][double[]]$InitialDesign=@(0.25,0.55),
     [ValidateRange(1,256)][int]$OmpThreads=1,
     [ValidateRange(1,16)][int]$BlasThreads=1,
     [ValidateRange(0,86400)][int]$MaxSeconds=0,
@@ -24,6 +25,38 @@ param(
 $ErrorActionPreference='Stop'
 if ($Output -notmatch '^[A-Za-z0-9_-]+$' -or $SampleMs -lt 100 -or $ReserveGiB -lt 4 -or $Intervals -lt 1) { throw 'Invalid run settings' }
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+# Without -States use the pinned research case. Explicit -States retains
+# the general-purpose runner with its conservative solver defaults.
+if(!$PSBoundParameters.ContainsKey('States')){
+    $b=Get-Content -LiteralPath (Join-Path $root '+hubocp/benchmark.json') -Raw | ConvertFrom-Json -AsHashtable
+    $States=@([int]$b.nx)
+    if(!$PSBoundParameters.ContainsKey('Intervals')){$Intervals=if($Adaptive){$b.adaptiveStart}else{$b.intervals}}
+    if(!$PSBoundParameters.ContainsKey('InitialDesign')){$InitialDesign=$b.initialDesign}
+    if($Adaptive){
+        $settings=$b.control
+        foreach($key in $Control.Keys){$settings[$key]=$Control[$key]}
+        $Control=$settings
+    }
+    if(!$PSBoundParameters.ContainsKey('OmpThreads')){$OmpThreads=$b.ompThreads}
+    if(!$PSBoundParameters.ContainsKey('BlasThreads')){$BlasThreads=$b.blasThreads}
+    if(!$PSBoundParameters.ContainsKey('ReserveGiB')){$ReserveGiB=$b.reserveGiB}
+    if(!$PSBoundParameters.ContainsKey('CasadiOpenBlas')){$CasadiOpenBlas=$b.casadiOpenBlas}
+    if(!$PSBoundParameters.ContainsKey('VerifyKKT')){$VerifyKKT=$true}
+    if(!$PSBoundParameters.ContainsKey('Replay')){$Replay=$true}
+    if(!$PSBoundParameters.ContainsKey('Output')){$Output=$b.name+'_'+(Get-Date -Format 'yyyyMMdd_HHmmss_fff')}
+    $merged=$b.options
+    foreach($key in $Options.Keys){
+        if($key -eq 'ipopt'){
+            if($Options.ipopt.linear_solver -and $Options.ipopt.linear_solver -ne 'ma57'){
+                foreach($field in @($merged.ipopt.Keys | Where-Object {$_ -like 'ma57_*'})){$merged.ipopt.Remove($field)}
+            }
+            foreach($field in $Options.ipopt.Keys){$merged.ipopt[$field]=$Options.ipopt[$field]}
+        } else {$merged[$key]=$Options[$key]}
+    }
+    if($merged.graph -ne 'mx' -and !$Options.ContainsKey('separateParameters')){$merged.separateParameters=$false}
+    $Options=$merged
+}
+if(!$States -or $Output -notmatch '^[A-Za-z0-9_-]+$'){throw 'Invalid case or output name.'}
 $folder=Join-Path ([IO.Path]::GetFullPath($OutputRoot,$PWD.Path)) $Output
 $exe=(Get-Command 'matlab.exe' -CommandType Application | Select-Object -First 1).Source
 $matlab64=Join-Path (Split-Path -Parent $exe) 'win64/MATLAB.exe'
@@ -34,6 +67,7 @@ if($Reference){
 }
 if($profile -and (!(Test-Path -LiteralPath $VTuneExe -PathType Leaf) -or !(Test-Path -LiteralPath $matlab64 -PathType Leaf))){throw 'VTune and the 64-bit MATLAB executable are required.'}
 $childEnvironment=@{OMP_NUM_THREADS="$OmpThreads";OMP_DYNAMIC='FALSE';OPENBLAS_NUM_THREADS="$BlasThreads";MKL_NUM_THREADS="$BlasThreads"}
+if(!$PSBoundParameters.ContainsKey('States')){$childEnvironment.HUB_IPOPT_VERSION=$b.ipoptVersion}
 if($CasadiOpenBlas){
     if($env:HUB_IPOPT_VERSION -and $env:HUB_IPOPT_VERSION -ne '3.14.20'){throw 'This OpenBLAS pair was validated for the MSYS2 build of Ipopt 3.14.20.'}
     $childEnvironment.HUB_IPOPT_VERSION='3.14.20'
@@ -125,7 +159,7 @@ foreach($n in $States){
     $useAdaptive=if($Adaptive){'true'}else{'false'}
     $request=Join-Path $target 'request.json'
     @{options=$Options;control=$Control;verifyKKT=[bool]$VerifyKKT;interior=[bool]$Interior;
-      replay=([bool]$Replay -or [bool]$Reference);reference=$Reference} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $request -Encoding utf8
+      replay=([bool]$Replay -or [bool]$Reference);reference=$Reference;initialDesign=$InitialDesign} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $request -Encoding utf8
     $startup="restoredefaultpath;addpath(pwd,fullfile(pwd,'benchmarks'));"
     if($CasadiOpenBlas){$startup+="setenv('HUB_LINALG_DIR',hubocp.prepareOpenBlas());"}
     $cmd=$startup+"out='$inputPath';job=jsondecode(fileread(fullfile(out,'request.json')));capacity_hub_case(out,$n,$Intervals,$useAdaptive,job);"

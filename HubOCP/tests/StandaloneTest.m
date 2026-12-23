@@ -17,6 +17,59 @@ classdef StandaloneTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function benchmarkContract(tc)
+            [p,g,opt,b]=hubocp.benchmarkCase();
+            tc.verifyEqual(b.nx,96000);
+            tc.verifyEqual(b.ny,9600);
+            tc.verifyEqual([numel(p.states.xl) numel(p.inputs.ul)],[96000 9600]);
+            tc.verifyEqual(p.constraints.ng_eq,9600);
+            tc.verifyEqual(g.parameters,[.25 .55]);
+            tc.verifyEqual([opt.intervals,b.adaptiveStart],[30 6]);
+            tc.verifyTrue(b.control.pilot);
+            tc.verifyEqual(b.control.probes,120);
+            cfg=hubocp.options(opt);
+            tc.verifyTrue(cfg.separateParameters);
+            tc.verifyEqual(cfg.scheme,"hermite");tc.verifyEqual(cfg.hessian,"exact");
+            tc.verifyEqual(cfg.ipopt.linear_solver,'ma57');
+            tc.verifyLessThanOrEqual(cfg.ipopt.dual_inf_tol,1e-12);
+            tc.verifyEmpty(cfg.warm);
+        end
+
+        function simulatedGridIsNotAWarmStart(tc)
+            [p,g]=hubocp.chain(40);
+            project=@(x,par,t,d)(x+.025*x.^2)*d.avg;
+            start=struct('intervals',6,'graph','mx','cse',false);
+            cfg=struct('pilotInputs',project,'defect',1e-5,'violation',1e-5,'samples',19, ...
+                'maxIntervals',50,'dual',true,'locks',.5);
+            [~,r,q]=hubocp.refine(p,g,start,cfg);
+            tc.verifyTrue(r.met);
+            tc.verifyTrue(r.pilot{1}.used);
+            tc.verifyGreaterThan(r.pilot{1}.predicted,6);
+            tc.verifyTrue(any(q.layout.parts{1}.mesh==.5));
+            tc.verifyEqual(q.layout.z0(3:4),g.parameters.');
+            tc.verifyEqual(q.layout.z0(q.layout.parts{1}.W(1,end)),g.states(end,1));
+            cfg.pilotInputs=@(x,par,t,d)zeros(1,size(d.avg,2));
+            tc.verifyError(@()hubocp.refine(p,g,start,cfg),'hubocp:Pilot');
+            [p,g]=hubocp.hybridExample();
+            tc.verifyError(@()hubocp.refine(p,g,start,cfg),'hubocp:Pilot');
+        end
+
+        function adaptiveBenchmarkSavesVerifiedRun(tc)
+            tc.assumeTrue(ispc,'The monitored benchmark uses Windows process counters.');
+            original=path;tc.addTeardown(@()path(original));
+            addpath(fullfile(fileparts(fileparts(mfilename('fullpath'))),'benchmarks'));
+            tmp=tc.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            directory=tmp.Folder;
+            writelines("go",fullfile(directory,'go.flag'));
+            job=struct('replay',true,'verifyKKT',true,'control',struct('pilot',true,'probes',120));
+            capacity_hub_case(directory,37,6,true,job);
+            result=jsondecode(fileread(fullfile(directory,'result.json')));
+            tc.verifyTrue(result.passed && result.pilot.used && result.replayPassed);
+            tc.verifyGreaterThan(result.pilot_s,0);
+            tc.verifyTrue(isfile(fullfile(directory,'solution.mat')));
+            tc.verifyTrue(isfile(fullfile(directory,'rounds.csv')));
+        end
+
         function timeAndResetDerivatives(tc,method)
             [p,g]=hubocp.hybridExample();
             o=struct('scheme',method,'intervals',[4 3 5]);
@@ -52,6 +105,14 @@ classdef StandaloneTest < matlab.unittest.TestCase
                 tc.verifyLessThan(norm(a.jacobian(x)-b.jacobian(x),inf),1e-10);
                 tc.verifyLessThan(norm(a.hessian(x,.3,lambda)-b.hessian(x,.3,lambda),inf),1e-10);
                 dr=hubocp.derivativeCheck(fast,[],2);
+                tc.verifyTrue(dr.Pass,evalc('disp(dr)'));
+                opts.separateParameters=true;
+                split=hubocp.transcribe(prob,guess,opts);
+                tc.verifyEqual(split.raw.js,fast.raw.js);
+                tc.verifyEqual(split.raw.hs,fast.raw.hs);
+                tc.verifyLessThan(norm(split.funcs.jacobian(x)-b.jacobian(x),inf),1e-10);
+                tc.verifyLessThan(norm(split.funcs.hessian(x,.3,lambda)-b.hessian(x,.3,lambda),inf),1e-10);
+                dr=hubocp.derivativeCheck(split,[],2);
                 tc.verifyTrue(dr.Pass,evalc('disp(dr)'));
             end
         end
@@ -129,6 +190,7 @@ classdef StandaloneTest < matlab.unittest.TestCase
             tc.verifyError(@()hubocp.options(struct('bogus',0)),'hubocp:UnknownOption');
             tc.verifyError(@()hubocp.options(struct('derivative','fd')),'hubocp:Derivative');
             tc.verifyError(@()hubocp.options(struct('assembly','invalid')),'hubocp:Assembly');
+            tc.verifyError(@()hubocp.options(struct('separateParameters',true)),'hubocp:GraphType');
             tc.verifyError(@()hubocp.options(struct('ipopt',struct('linear_solver','invalid'))),'hubocp:LinearSolver');
         end
 

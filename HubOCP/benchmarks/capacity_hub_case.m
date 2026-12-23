@@ -10,7 +10,7 @@ arguments
     job (1,1) struct=struct()
 end
 % Exclude the MATLAB startup and backend smoke probe from the timed region.
-assert(all(ismember(fieldnames(job),{'options','control','verifyKKT','interior','replay','reference'})), ...
+assert(all(ismember(fieldnames(job),{'options','control','verifyKKT','interior','replay','reference','initialDesign'})), ...
     'hubocp:Job','Unknown job field.');
 if ~isfield(job,'options'),job.options=struct();end
 if ~isfield(job,'control'),job.control=struct();end
@@ -19,6 +19,8 @@ if ~isfield(job,'interior'),job.interior=false;end
 if ~isfield(job,'reference'),job.reference="";end
 if ~isfield(job,'replay'),job.replay=false;end
 job.replay=job.replay || strlength(string(job.reference))>0;
+if ~isfield(job,'initialDesign'),job.initialDesign=[.25 .55];end
+validateattributes(job.initialDesign,{'double'},{'real','finite','vector','numel',2,'>=',0,'<=',1});
 opt=job.options;
 assert(isempty(intersect(fieldnames(opt),{'intervals','mesh','warm','scheme'})), ...
     'hubocp:Job','This cold-start benchmark owns its initial mesh, scheme and start.');
@@ -48,15 +50,16 @@ end
 ip.acceptable_iter=0;ip.print_level=5;ip.print_timing_statistics='yes';
 opt.ipopt=ip;
 opt=hubocp.options(opt);
-control=struct('defect',1e-5,'violation',1e-5,'samples',19,'probes',0, ...
+control=struct('defect',1e-5,'violation',1e-5,'samples',19,'probes',0,'pilot',false, ...
     'rounds',5,'maxIntervals',38,'policy',"order",'dual',true,'reuse',true);
 for nm=fieldnames(job.control).'
     key=nm{1};
     assert(adaptive && ismember(key,{'policy','rounds','maxIntervals','probes','dual','reuse', ...
-        'coarsen','safety','maxSplit'}),'hubocp:Job','Unexpected adaptive control %s.',key);
+        'coarsen','safety','maxSplit','pilot'}),'hubocp:Job','Unexpected adaptive control %s.',key);
     control.(key)=job.control.(key);
 end
 config=struct('nx',n,'options',opt,'adaptive',adaptive,'verifyKKT',job.verifyKKT,'replay',job.replay);
+config.initialDesign=job.initialDesign(:).';
 if adaptive,config.control=control;end
 writelines(string(jsonencode(config,'PrettyPrint',true)),fullfile(out,'config.json'));
 proc=System.Diagnostics.Process.GetCurrentProcess();
@@ -75,10 +78,17 @@ try
     mark("start");
     ticBuild=tic;
     [p,g]=hubocp.chain(n);
+    g.parameters=config.initialDesign;
     initialK=K;
     iterfile=fullfile(out,'iterations.csv');
     writelines("UTC_ms,Iteration,Objective,Primal,Dual,Mu,Regularization",iterfile);
     if adaptive
+        if control.pilot
+            % The chain has an explicit algebraic projection. This is not
+            % valid for a general DAE or a phase with protection events.
+            control.pilotInputs=@(x,par,t,d)(x+.025*x.^2)*d.avg;
+        end
+        control=rmfield(control,'pilot');
         control.monitor=@(tag,j,it,value,extra)observe(out,tag,j,it,value,extra);
         mark("refine");
         [s,ad,q]=hubocp.refine(p,g,opt,control);
@@ -120,6 +130,7 @@ try
     if adaptive
         status.passed=status.passed&&ad.met;
         status.passes=height(ad.history);
+        status.pilot=ad.pilot{1};status.pilot_s=ad.pilotSeconds;
         status.graph_s=sum(ad.history.Graph);
         status.total_s=core;
         status.solve_s=sum(ad.history.Solve);

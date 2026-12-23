@@ -33,7 +33,19 @@ if opt.graph=="mx"
 else
     symbol=@casadi.SX.sym;
 end
-v=symbol('v',n); ab=symbol('mesh',2);
+% A few shared parameters can touch every defect. Discover their columns
+% separately so the sparse node graph does not inherit their connectivity.
+% Keep the full input vector for the objective and weighted Hessian.
+split=opt.separateParameters && kind=="element" && m>0;
+if split
+    prefix=2+numel(context.params);
+    header=symbol('times_parameters',prefix);
+    nodes=symbol('node_variables',n-prefix);
+    v=[header;nodes];
+else
+    v=symbol('v',n);
+end
+ab=symbol('mesh',2);
 y=local(v,ab);
 if isnumeric(y) || isa(y,'casadi.DM')
     if opt.graph=="mx",y=casadi.MX(y);else,y=casadi.SX(y);end
@@ -45,7 +57,10 @@ mark=toc(ticGraph);b.profile(1)=mark;
 % A stage cost can depend on every state. Including that dense row in
 % forward coloring makes all otherwise independent columns conflict. Take
 % its scalar reverse sweep separately on large elements.
-if n>=64 && m>0
+if split
+    constraints=y(2:end);
+    derivatives=[jacobian(y(1),v);jacobian(constraints,header) jacobian(constraints,nodes)];
+elseif n>=64 && m>0
     derivatives=[jacobian(y(1),v);jacobian(y(2:end),v)];
 else
     derivatives=jacobian(y,v);
